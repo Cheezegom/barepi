@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bar Epi. 계산기</title>
+<meta name="claude:search" content="위스키 바 주문 계산기. 손님별 탭에 술 이름을 검색해 30ml 또는 15ml로 추가하면 손님별 합계와 전체 합계가 자동 계산된다. 어두운 바 분위기의 금색 포인트 화면. POS, 계산서, 바 정산기.">
+<style>
+body{font-family:-apple-system,sans-serif;max-width:900px;margin:auto;padding:16px;background:#1b1612;color:#eee}
+h1{color:#d9a54a;margin:0 0 12px}button,input,select{font:inherit;padding:6px 10px;border-radius:6px;border:1px solid #555;background:#2a231d;color:#eee}
+button{cursor:pointer}button.on{background:#d9a54a;color:#111}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.add{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}#q{flex:1;min-width:220px}
+table{width:100%;border-collapse:collapse}td,th{padding:6px;border-bottom:1px solid #3a322a;text-align:left}
+td.r,th.r{text-align:right}.tot{font-size:1.3em;color:#d9a54a;text-align:right;margin-top:12px}
+small{color:#999}
+*{box-sizing:border-box}button,input{min-height:44px;font-size:16px}html{-webkit-text-size-adjust:100%}
+h2{color:#d9a54a;font-size:1.15em;margin:28px 0 8px;border-top:1px solid #3a322a;padding-top:16px}
+.warn{color:#e88}.toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#d9a54a;color:#111;padding:8px 12px;border-radius:8px;display:flex;gap:10px;align-items:center;z-index:9}
+nav{display:flex;gap:6px;margin-bottom:14px}nav a{flex:1;text-align:center;padding:11px;border-radius:8px;border:1px solid #555;color:#eee;text-decoration:none}nav a.on{background:#d9a54a;color:#111;border-color:#d9a54a}
+#sub{position:sticky;bottom:0;background:#1b1612;padding:10px 0}
+@media(max-width:600px){
+ body{padding:12px}h1{font-size:1.5em}#q{min-width:100%}
+ thead{display:none}
+ tr{display:grid;grid-template-columns:auto auto auto 1fr auto;align-items:center;gap:6px;padding:8px 0;border-bottom:1px solid #3a322a}
+ td{border:0;padding:0}td:first-child{grid-column:1/-1;font-weight:600}
+ .tabs{flex-wrap:nowrap;overflow-x:auto}.tabs button{flex:none}
+}
+</style></head><body>
+<h1>Bar Epi. 계산기</h1>
+<nav><a href="#" id="n-calc">계산기</a><a href="#keeping" id="n-keep">바틀 키핑</a></nav>
+<section id="v-calc">
+<div class="tabs" id="tabs"></div>
+<div class="add"><input id="gname" aria-label="손님 이름" style="width:140px"><button onclick="renameGuest()">이름 변경</button></div>
+<div class="add">
+  <input id="q" list="menu" placeholder="메뉴 검색 (위스키·맥주·하이볼·플래터)">
+  <datalist id="menu"></datalist>
+  <button class="on" id="ml30" onclick="setMl(30)">30ml</button>
+  <button id="ml15" onclick="setMl(15)">15ml</button>
+  <input id="qty" type="number" min="1" value="1" style="width:60px" aria-label="수량">
+  <button onclick="addItem()">추가</button> <span id="msg" class="warn"></span>
+</div>
+<table><thead><tr><th>메뉴</th><th>용량</th><th class="r">단가</th><th class="r">수량</th><th class="r">금액</th><th></th></tr></thead><tbody id="rows"></tbody></table>
+<div class="tot" id="sub"></div>
+<div class="add" style="justify-content:flex-end;align-items:center">
+  <label for="ppl">나눠 내기</label><input id="ppl" type="number" min="1" value="1" style="width:64px" oninput="render()"><span>명</span>
+  <strong id="per"></strong>
+</div>
+<div class="tot" id="all"></div>
+<p><button class="on" onclick="checkout()">이 손님 계산 완료 → 매출 기록</button></p>
+
+<h2>오늘 매출</h2>
+<div class="add"><input id="day" type="date" onchange="render()"></div>
+<table><thead><tr><th>시각</th><th>손님</th><th class="r">금액</th><th></th></tr></thead><tbody id="sales"></tbody></table>
+<div class="tot" id="saletot"></div>
+
+</section>
+<section id="v-keep" hidden>
+<h2 style="border:0;margin-top:0;padding-top:0">바틀 키핑</h2>
+<div class="add">
+  <input id="kwho" placeholder="손님 이름" style="width:130px">
+  <input id="kbottle" list="menu" placeholder="보관할 술" style="flex:1;min-width:180px">
+  <input id="kdate" type="date" aria-label="맡긴 날">
+</div>
+<div class="add" style="align-items:center">
+  <label><input type="checkbox" id="kfee" checked style="min-height:auto"> <span id="kfeelabel">현재 손님에 킵차지 ₩10,000 추가</span></label>
+  <button onclick="addKeep()">키핑 등록</button> <span id="kmsg" class="warn"></span>
+</div>
+<table><thead><tr><th>손님</th><th>술</th><th>맡긴 날</th><th>만료일</th><th></th></tr></thead><tbody id="keeps"></tbody></table>
+<p><small>보관 최대 3개월 · 킵차지 ₩10,000 (2인 기준)</small></p>
+</section>
+
+<div id="toast"></div>
+<script>
+{
+const MENU = __MENU__;
+// 15ml = 30ml 가격 10만원 미만 60%, 10만원 이상 50%
+const half = p => Math.round(p * (p < 100000 ? 0.6 : 0.5));
+const won = n => '₩' + n.toLocaleString('ko-KR');
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#'+c.charCodeAt(0)+';');
+const ymd = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+const today = () => ymd(new Date());
+const plus3m = s => { const [y,m,d] = s.split('-').map(Number); return ymd(new Date(y, m+2, d)); };
+let S; try{ S = JSON.parse(localStorage.getItem('barepi')) }catch(e){}
+S = Object.assign({guests:[{name:'손님 1',items:[]}], cur:0, sales:[], keeps:[]}, S);
+let ml = 30, undoSnap = null, toastTimer;
+const byLabel = {};
+menu.innerHTML = MENU.map(m => {
+  const label = `${m.n} (${won(m.p)})`; byLabel[label] = m;
+  return `<option value="${esc(label)}">${esc(m.c)}</option>`;
+}).join('');
+const save = () => { try{ localStorage.setItem('barepi', JSON.stringify(S)) }catch(e){} };
+const total = g => g.items.reduce((s,i) => s + i.price*i.qty, 0);
+// 지우는 동작 직전에 호출 → 토스트의 '되돌리기'로 1단계 복구
+// ponytail: 되돌리기 1단계만, 여러 단계 필요하면 스냅샷 배열로
+function snap(text){
+  undoSnap = JSON.stringify(S);
+  toast.className = 'toast';
+  toast.innerHTML = `<span>${esc(text)}</span><button onclick="undo()">되돌리기</button>`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { toast.className=''; toast.innerHTML=''; undoSnap=null; }, 8000);
+}
+window.undo = () => { if(undoSnap){ S = JSON.parse(undoSnap); undoSnap=null; toast.className=''; toast.innerHTML=''; render(); } };
+window.setMl = v => { ml = v; ml30.classList.toggle('on', v==30); ml15.classList.toggle('on', v==15); };
+window.addItem = () => {
+  const m = byLabel[q.value];
+  if(!m){ msg.textContent='목록에서 메뉴를 선택해주세요'; return; }
+  msg.textContent='';
+  const n = Math.max(1, parseInt(qty.value) || 1);
+  const it = {name:m.n, ml: m.f ? 0 : ml, price: m.f || ml==30 ? m.p : half(m.p), qty:n};
+  const same = S.guests[S.cur].items.find(x => x.name==it.name && x.ml==it.ml && x.price==it.price);
+  if(same) same.qty += n; else S.guests[S.cur].items.push(it);
+  q.value=''; qty.value=1; render();
+};
+window.setQty = (k,v) => { S.guests[S.cur].items[k].qty = Math.max(1, +v || 1); render(); };
+window.delItem = k => { snap(S.guests[S.cur].items[k].name+' 삭제됨'); S.guests[S.cur].items.splice(k,1); render(); };
+window.pick = i => { S.cur=i; ppl.value=1; render(); };
+window.addGuest = () => { S.guests.push({name:'손님 '+(S.guests.length+1), items:[]}); S.cur=S.guests.length-1; ppl.value=1; render(); };
+window.renameGuest = () => { const n = gname.value.trim(); if(n){ S.guests[S.cur].name=n; render(); } };
+window.delGuest = () => {
+  if(S.guests.length<2) return;
+  snap(S.guests[S.cur].name+' 삭제됨'); S.guests.splice(S.cur,1); S.cur=0; render();
+};
+window.checkout = () => {
+  const g = S.guests[S.cur];
+  if(!g.items.length) return;
+  snap(g.name+' 계산 완료 · '+won(total(g)));
+  const d = new Date();
+  S.sales.push({date: ymd(d), time: d.toTimeString().slice(0,5), name: g.name, total: total(g), items: g.items});
+  g.items = []; ppl.value = 1; day.value = today(); render();
+};
+window.delSale = i => { snap('매출 기록 삭제됨'); S.sales.splice(i,1); render(); };
+window.addKeep = () => {
+  const who = kwho.value.trim(), m = byLabel[kbottle.value], bottle = m ? m.n : kbottle.value.trim();
+  if(!who || !bottle){ kmsg.textContent='손님 이름과 술을 입력해주세요'; return; }
+  kmsg.textContent='';
+  const start = kdate.value || today();
+  S.keeps.push({who, bottle, start, exp: plus3m(start)});
+  if(kfee.checked) S.guests[S.cur].items.push({name:'킵차지 ('+bottle+')', ml:0, price:10000, qty:1});
+  kwho.value = kbottle.value = ''; render();
+};
+window.delKeep = i => { snap(S.keeps[i].who+' 키핑 삭제됨'); S.keeps.splice(i,1); render(); };
+window.render = () => {
+  save();
+  tabs.innerHTML = S.guests.map((g,i)=>`<button class="${i==S.cur?'on':''}" onclick="pick(${i})">${esc(g.name)} · ${won(total(g))}</button>`).join('')
+    + '<button onclick="addGuest()">+ 손님</button><button onclick="delGuest()">손님 삭제</button>';
+  const g = S.guests[S.cur], t = total(g), n = Math.max(1, parseInt(ppl.value) || 1);
+  gname.value = g.name;
+  rows.innerHTML = g.items.map((it,k)=>`<tr><td>${esc(it.name)}</td><td>${it.ml ? it.ml+'ml' : '—'}</td><td class="r">${won(it.price)}</td>
+    <td class="r"><input type="number" min="1" value="${it.qty}" style="width:56px" aria-label="수량" onchange="setQty(${k},this.value)"></td>
+    <td class="r">${won(it.price*it.qty)}</td><td><button onclick="delItem(${k})" aria-label="삭제">✕</button></td></tr>`).join('');
+  sub.textContent = `${g.name} 합계: ${won(t)}`;
+  // 나눠 내기: 100원 단위 올림
+  per.textContent = n>1 ? `1인당 ${won(Math.ceil(t/n/100)*100)}` : '';
+  all.innerHTML = `<small>전체 손님 합계: ${won(S.guests.reduce((s,g)=>s+total(g),0))}</small>`;
+  const d = day.value || today();
+  const list = S.sales.map((x,i)=>[x,i]).filter(([x])=>x.date==d);
+  sales.innerHTML = list.length ? list.map(([x,i])=>`<tr><td>${x.time}</td><td>${esc(x.name)}</td><td class="r">${won(x.total)}</td><td><button onclick="delSale(${i})" aria-label="삭제">✕</button></td></tr>`).join('')
+    : '<tr><td colspan="4"><small>이 날짜의 계산 기록이 없습니다</small></td></tr>';
+  saletot.textContent = `${d} 매출: ${won(list.reduce((s,[x])=>s+x.total,0))} (${list.length}건)`;
+  kfeelabel.textContent = `계산기의 '${g.name}' 계산서에 킵차지 ₩10,000 추가`;
+  const now = today();
+  keeps.innerHTML = S.keeps.map((k,i)=>[k,i]).sort((a,b)=>a[0].exp.localeCompare(b[0].exp)).map(([k,i])=>
+    `<tr${k.exp<now?' class="warn"':''}><td>${esc(k.who)}</td><td>${esc(k.bottle)}</td><td>${k.start}</td><td>${k.exp}${k.exp<now?' (만료)':''}</td><td><button onclick="delKeep(${i})" aria-label="삭제">✕</button></td></tr>`).join('')
+    || '<tr><td colspan="5"><small>키핑 중인 술이 없습니다</small></td></tr>';
+};
+// self-check
+console.assert(half(18000)===10800 && half(99000)===59400 && half(100000)===50000 && half(140000)===70000, 'half price rule');
+console.assert(plus3m('2026-12-08')==='2027-03-08', 'keep expiry');
+const route = () => { const k = location.hash=='#keeping'; v_calc.hidden=k; v_keep.hidden=!k; n_calc.classList.toggle('on',!k); n_keep.classList.toggle('on',k); };
+const v_calc=document.getElementById('v-calc'), v_keep=document.getElementById('v-keep'), n_calc=document.getElementById('n-calc'), n_keep=document.getElementById('n-keep');
+addEventListener('hashchange', route); route();
+day.value = today(); kdate.value = today();
+render();
+}
+</script>
+<p><small>맥주·하이볼·플래터는 고정 가격 · 지운 항목은 8초 안에 '되돌리기' 가능 · 기록은 이 기기 브라우저에만 저장</small></p>
+</body></html>
